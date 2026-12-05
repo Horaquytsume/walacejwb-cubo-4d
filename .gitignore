@@ -1,0 +1,5 @@
+__pycache__/
+*.py[cod]
+.venv/
+walacejwb_cubo_prototipo.png
+walacejwb_cubo_prototipo_dados.json
