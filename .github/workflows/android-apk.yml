@@ -41,16 +41,69 @@ jobs:
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
-          unzip -t "$APK"
+          python3 -c "from zipfile import ZipFile; z=ZipFile('$APK'); assert 'classes.dex' in z.namelist(); assert z.testzip() is None; print('APK ZIP and DEX verified')"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | head -n 5
           sha256sum "$APK"
-          mkdir -p release
-          cp "$APK" "release/Hipercubo4D-${GITHUB_RUN_NUMBER}.apk"
+      - name: Enable KVM for Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Smoke-test app on Android 15 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: |
+            set -euo pipefail
+            APK=app/build/outputs/apk/debug/app-debug.apk
+            adb install -r "$APK"
+            adb shell am start -W -n com.horaquytsume.cubo4d/.MainActivity
+            sleep 3
+            python3 - <<'PY'
+            import re, subprocess, time, xml.etree.ElementTree as ET
+            def run(*args):
+                return subprocess.run(args, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+            def tree():
+                run('adb','shell','uiautomator','dump','/sdcard/hipercubo-ui.xml')
+                run('adb','pull','/sdcard/hipercubo-ui.xml','/tmp/hipercubo-ui.xml')
+                return ET.parse('/tmp/hipercubo-ui.xml').getroot()
+            def matching(root, fragment):
+                return [n for n in root.iter('node') if fragment.casefold() in n.get('text','').casefold()]
+            def bounds(node):
+                x1,y1,x2,y2=map(int,re.findall(r'\d+',node.get('bounds','')))
+                return (x1+x2)//2,(y1+y2)//2
+            def tap(root, fragment):
+                nodes=matching(root,fragment)
+                assert nodes, 'Could not find accessible control: '+fragment
+                x,y=bounds(nodes[0]);run('adb','shell','input','tap',str(x),str(y));time.sleep(.4)
+                return tree()
+            root=tree();assert matching(root,'Hipercubo 4D'),'App UI did not appear'
+            root=tap(root,'Pausar');assert matching(root,'Continuar'),'Pause button did not toggle'
+            root=tap(root,'Continuar');assert matching(root,'Pausar'),'Resume button did not toggle'
+            root=tap(root,'Rótulos');assert matching(root,'Ocultar'),'Vertex-label button did not toggle'
+            root=tap(root,'Ocultar');assert matching(root,'Rótulos'),'Vertex-label button did not toggle back'
+            root=tap(root,'XW');assert any('XW' in n.get('text','') and '○' in n.get('text','') for n in root.iter('node')),'XW plane did not turn off'
+            root=tap(root,'XW');assert any('XW' in n.get('text','') and '✓' in n.get('text','') for n in root.iter('node')),'XW plane did not turn on'
+            root=tap(root,'Centro')
+            size=run('adb','shell','wm','size');m=re.search(r'(\d+)x(\d+)',size);assert m,size
+            w,h=map(int,m.groups());x,y=w//2,int(h*.56)
+            run('adb','shell','input','swipe',str(x-80),str(y-40),str(x+80),str(y+45),'350')
+            run('adb','shell','input','tap',str(x),str(y));time.sleep(.1);run('adb','shell','input','tap',str(x),str(y))
+            root=tree();assert matching(root,'Hipercubo 4D'),'Activity closed after drag/double-tap'
+            run('adb','shell','screencap','-p','/sdcard/hipercubo.png')
+            run('adb','pull','/sdcard/hipercubo.png','/tmp/hipercubo.png')
+            assert open('/tmp/hipercubo.png','rb').read(8)==b'\x89PNG\r\n\x1a\n','Emulator screenshot is invalid'
+            print('EMULATOR SMOKE TEST PASSED: app launched; pause/resume, labels, XW plane, center, drag, double-tap and screenshot verified')
+            PY
       - name: Save APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Hipercubo4D-Android-APK
-          path: release/*.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 90
       - name: Publish public GitHub Release
@@ -62,6 +115,6 @@ jobs:
             APK debug instalável do app nativo Hipercubo 4D.
 
             Instale o arquivo APK em um dispositivo Android. O app não requer internet nem executa Pygame.
-          files: release/*.apk
+          files: app/build/outputs/apk/debug/app-debug.apk
           make_latest: true
           fail_on_unmatched_files: true
