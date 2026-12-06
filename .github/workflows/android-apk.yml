@@ -27,7 +27,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
       - name: Install Android platform
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-35;google_apis;x86_64'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -41,6 +41,42 @@ jobs:
           python3 -c "from zipfile import ZipFile; z=ZipFile('$GITHUB_WORKSPACE/app/build/outputs/apk/debug/app-debug.apk'); assert 'classes.dex' in z.namelist(); assert z.testzip() is None; print('APK archive and DEX verified')"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | head -n 5
           sha256sum "$APK"
+      - name: Install, launch, render and exercise touch on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          disable-animations: true
+          script: |
+            set -euo pipefail
+            APK="$GITHUB_WORKSPACE/app/build/outputs/apk/debug/app-debug.apk"
+            adb install -r "$APK"
+            adb shell am start -n com.horaquytsume.cubo4d/.MainActivity
+            sleep 8
+            adb shell screencap -p /sdcard/cubo-before.png
+            adb pull /sdcard/cubo-before.png "$GITHUB_WORKSPACE/cubo-emulator-before.png"
+            adb shell input tap 540 900
+            adb shell input swipe 390 950 650 950 550
+            adb shell input tap 540 900
+            sleep 3
+            adb shell screencap -p /sdcard/cubo-after.png
+            adb pull /sdcard/cubo-after.png "$GITHUB_WORKSPACE/cubo-emulator-after.png"
+            adb logcat -d -s AndroidRuntime:E | tee "$GITHUB_WORKSPACE/emulator-runtime-errors.txt"
+            if grep -q 'FATAL EXCEPTION' "$GITHUB_WORKSPACE/emulator-runtime-errors.txt"; then exit 1; fi
+            echo 'Emulator install, launch, screenshot and tap/drag input completed.'
+      - name: Upload emulator screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hipercubo4D-Emulator-Smoke-Test
+          path: |
+            cubo-emulator-before.png
+            cubo-emulator-after.png
+            emulator-runtime-errors.txt
+          if-no-files-found: error
+          retention-days: 30
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -56,7 +92,7 @@ jobs:
           body: |
             APK debug instalável do app nativo Hipercubo 4D.
 
-            Requer Android. O aplicativo é inspirado no projeto original, mas não executa Pygame. Não foi testado em aparelhos físicos.
+            Android nativo inspirado no projeto original; não executa Pygame. O rótulo 140 pm é apenas referência ilustrativa. Transparência nativa, exportação PNG/JSON e microscopia física não fazem parte do app Android.
           files: app/build/outputs/apk/debug/app-debug.apk
           make_latest: true
           fail_on_unmatched_files: true
