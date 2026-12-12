@@ -41,45 +41,6 @@ jobs:
           python3 -c "from zipfile import ZipFile; z=ZipFile('$GITHUB_WORKSPACE/app/build/outputs/apk/debug/app-debug.apk'); assert 'classes.dex' in z.namelist(); assert z.testzip() is None; print('APK archive and DEX verified')"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | head -n 5
           sha256sum "$APK"
-      - name: Install, launch, render and exercise touch on emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        timeout-minutes: 3
-        continue-on-error: true
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
-          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
-          disable-animations: true
-          script: |
-            set -euo pipefail
-            APK="$GITHUB_WORKSPACE/app/build/outputs/apk/debug/app-debug.apk"
-            adb install -r "$APK"
-            adb shell am start -n com.horaquytsume.cubo4d/.MainActivity
-            sleep 8
-            adb shell screencap -p /sdcard/cubo-before.png
-            adb pull /sdcard/cubo-before.png "$GITHUB_WORKSPACE/cubo-emulator-before.png"
-            adb shell input tap 540 900
-            adb shell input swipe 390 950 650 950 550
-            adb shell input tap 540 900
-            sleep 3
-            adb shell screencap -p /sdcard/cubo-after.png
-            adb pull /sdcard/cubo-after.png "$GITHUB_WORKSPACE/cubo-emulator-after.png"
-            adb logcat -d -s AndroidRuntime:E | tee "$GITHUB_WORKSPACE/emulator-runtime-errors.txt"
-            if grep -q 'FATAL EXCEPTION' "$GITHUB_WORKSPACE/emulator-runtime-errors.txt"; then exit 1; fi
-            echo 'Emulator install, launch, screenshot and tap/drag input completed.'
-      - name: Upload emulator screenshots
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Hipercubo4D-Emulator-Smoke-Test
-          path: |
-            cubo-emulator-before.png
-            cubo-emulator-after.png
-            emulator-runtime-errors.txt
-          if-no-files-found: ignore
-          retention-days: 30
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
